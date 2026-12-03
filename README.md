@@ -4,7 +4,34 @@ A local code exploration workbench. Paste or upload Python, JavaScript, or TypeS
 
 Structural analysis uses Tree-sitter and NetworkX; it needs neither an API key nor Docker and never executes submitted source.
 
-## Open the app (Linux desktop)
+## Open the app (Linux, macOS, or Windows)
+
+CodeDebunker includes an OS-detecting bootstrap launcher. It checks for Python 3.11+ and Node.js 20+, installs missing setup requirements with the appropriate system package manager, prepares the Python and frontend dependencies, starts the local server, and opens the app in your browser.
+
+- **Linux:** run `./CodeDebunker`, or register `CodeDebunker.desktop` once with `python3 scripts/install_desktop.py` and open it from the Applications menu. Debian/Ubuntu uses `apt`, Fedora/RHEL uses `dnf`, and Arch uses `pacman`; package installation may require `sudo`/administrator approval.
+- **macOS:** double-click `CodeDebunker.command`, or run `python3 scripts/bootstrap.py`. macOS setup uses Homebrew and will request Homebrew installation instructions if Brew is not present.
+- **Windows:** double-click `CodeDebunker.bat`, or run `py -3 scripts\bootstrap.py`. Windows setup uses `winget` for missing Python or Node.js packages.
+
+You can launch these bootstrap entry points from Explorer/Finder/file managers or a terminal:
+
+```bash
+# Linux
+./CodeDebunker
+
+# macOS
+./CodeDebunker.command
+
+# Windows (PowerShell or Command Prompt)
+.\CodeDebunker.bat
+```
+
+The bootstrap can also start without opening a browser:
+
+```bash
+python3 scripts/bootstrap.py --no-browser
+```
+
+The underlying Linux desktop entry may also be registered after a fresh checkout:
 
 Open **CodeDebunker** from the Applications menu. It starts the local app and opens your browser automatically, without a terminal. You can also double-click `CodeDebunker.desktop` in this project; GNOME may require **Allow Launching** for a file-manager shortcut the first time.
 

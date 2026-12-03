@@ -7,7 +7,6 @@ its generated tests continue to execute exclusively in the Docker sandbox.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 from html.parser import HTMLParser
 import http.client
@@ -25,7 +24,7 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / '.runtime'
-VENV_PYTHON = ROOT / 'backend/.venv/bin/python'
+VENV_PYTHON = (ROOT / 'backend/.venv/Scripts/python.exe') if os.name == 'nt' else (ROOT / 'backend/.venv/bin/python')
 START_TIMEOUT = 900
 PROBE_IMPORTS = (
     'import fastapi, uvicorn, pydantic, tree_sitter, tree_sitter_python, '
@@ -89,17 +88,25 @@ def run_step(command: list[str], *, cwd: Path, description: str) -> None:
     environment['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
     # npm's executable uses /usr/bin/env node, including in GUI sessions.
     environment['PATH'] = str(Path(command[0]).parent) + os.pathsep + environment.get('PATH', '')
-    child = subprocess.Popen(command, cwd=cwd, env=environment, start_new_session=True)
+    popen_options = {'start_new_session': True} if os.name != 'nt' else {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
+    child = subprocess.Popen(command, cwd=cwd, env=environment,
+                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else subprocess.Popen(command, cwd=cwd, env=environment, start_new_session=True)
     try:
         if child.wait() != 0:
             raise LaunchError(f'{description} failed. Details are in {RUNTIME / "launcher.log"}.')
     except BaseException:
         if child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
+            if os.name == 'nt':
+                child.terminate()
+            else:
+                os.killpg(child.pid, signal.SIGTERM)
             try:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
+                if os.name == 'nt':
+                    child.kill()
+                else:
+                    os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
         raise
 
@@ -231,9 +238,7 @@ def control(record: dict, *, stop: bool = False) -> bool:
 
 def supervisor_running() -> bool:
     with (RUNTIME / 'service.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not try_lock_exclusive(lock):
             return True
         return False
 
@@ -286,9 +291,7 @@ def worker() -> None:
 
 def supervise() -> int:
     with (RUNTIME / 'service.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not try_lock_exclusive(lock):
             return 0
         child = None
         try:
@@ -395,7 +398,7 @@ def start(*, browser: bool = True, ui: bool = True) -> str:
     # Serialize reopening and updating so concurrent clicks cannot stop a newly
     # started worker or open the old worker while it is being replaced.
     with (RUNTIME / 'start.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         record = _start_instance(ui=ui)
     url = f'http://127.0.0.1:{record["port"]}'
     if browser and not webbrowser.open(url, new=2):
@@ -454,3 +457,23 @@ def main() -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
+def lock_exclusive(file_object, *, nonblocking: bool = False) -> None:
+    if os.name == 'nt':
+        import msvcrt
+        msvcrt.locking(file_object.fileno(), msvcrt.LK_NBLCK if nonblocking else msvcrt.LK_LOCK, 1)
+    else:
+        fcntl.flock(file_object, fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0))
+
+
+def try_lock_exclusive(file_object) -> bool:
+    try:
+        lock_exclusive(file_object, nonblocking=True)
+        return True
+    except (BlockingIOError, PermissionError, OSError):
+        return False
